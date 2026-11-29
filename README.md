@@ -1,103 +1,92 @@
-# 💎 CrystalDiff: Conditional Generative AI for Material Discovery
+# CrystalDiff: an E(3)-equivariant denoising model for perovskite units, with a live 3D demo
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/release/python-380/)
-[![Framework: PyTorch](https://img.shields.io/badge/Framework-PyTorch-red.svg)](https://pytorch.org/)
+**Live demo:** [cryst-diff.streamlit.app](https://cryst-diff.streamlit.app)
 
+A small, self-contained project: an E(n)-equivariant graph neural network (EGNN), written from
+scratch in PyTorch, learns to turn random 3D points into the 5-atom unit of an ABO3 perovskite
+(A, Ti, O, O, O). Training data come straight from the Materials Project, and a Streamlit app
+lets you run the denoising interactively and inspect the result in 3D.
 
-**A geometric deep learning framework for the inverse design of 3D crystal structures using E(n)-Equivariant Denoising Diffusion Probabilistic Models (DDPM).**
+This was my first generative model for materials. My follow-up project,
+[flow-matching-from-scratch](https://github.com/adiManethia/flow-matching-from-scratch),
+addresses the limitations listed below (periodic cells, property conditioning, quantitative
+benchmarks against published models).
 
-[![Streamlit Web App]](https://cryst-diff.streamlit.app/)
-*(CrystalDiff interactive web application generating novel Perovskite structures in real-time.)*
+![Noise to structure](result_plot.png)
 
----
+## What it does
 
-## 🛠️ Technical Achievements & Work Done
+1. **Data** (`src/data_loader.py`): queries the Materials Project API for stable materials with
+   exactly 5 sites and keeps formulas containing "O3" (ABO3 perovskites). Stores atomic numbers
+   and Cartesian coordinates, centred at the origin.
+2. **Model** (`src/layers.py`, `src/model.py`): an EGNN. Each layer builds edge messages from the
+   two atoms' features and their squared distance (rotation invariant), updates positions along
+   the relative vectors x_i − x_j weighted by those messages, and updates atom features. Rotating
+   or translating the input rotates or translates the output in the same way.
+   `check_invariant.py` tests this numerically.
+3. **Training** (`train.py`): adds Gaussian noise of random strength t to real positions and
+   trains the network to predict the clean positions (mean squared error), conditioned on the
+   atom types and t.
+4. **Generation** (`generate.py`): starts from random positions and runs 50 steps, each moving the
+   atoms 10% of the way towards the model's prediction of the clean structure. Writes `.xyz`
+   files of the trajectory.
+5. **Checks**: `validate.py` reports the shortest and average Ti–O distances of a generated
+   structure; `analysis.py` compares the pair-distance distribution of a generated BaTiO3 unit
+   with that of random points (`rdf_analysis.png`).
+6. **App** (`app.py`): choose the A-site cation (Ca, Sr, Ba, Pb), the number of steps and the
+   initial noise level; watch the denoising and view the result with py3Dmol, including the
+   average Ti–O distance.
 
-This project was built to demonstrate full-stack AI research engineering, from mathematical implementation to scientific validation and deployment. 
+## Results
 
-**Core Implementations:**
-* **Geometric Deep Learning from Scratch:** Engineered custom **E(n)-Equivariant Message Passing** layers in pure PyTorch. I bypassed high-level graph wrapper libraries to explicitly program physical rotational invariance and distance-based message passing.
-* **Custom DDPM Architecture:** Implemented a continuous-time Denoising Diffusion Probabilistic Model to generate 3D point clouds from Gaussian noise.
-* **Property-Conditioned "Inverse Design":** Modified the diffusion backbone to accept macroscopic target properties (e.g., Band Gap). The model embeds this scalar into the reverse diffusion process to bias the generation toward desired material constraints.
-* **Automated Scientific Validation:** Wrote analytical scripts to compute the **Radial Distribution Function (RDF)** of the generated coordinates, mathematically proving the model learned Pauli Exclusion and covalent bonding limits without hard-coded physics rules.
-* **End-to-End Application:** Deployed the inference pipeline into an interactive **Streamlit** web application, featuring dynamic 3D molecule rendering (`py3Dmol`) and real-time bond length calculations.
-* **Scientific Data Engineering:** Built a robust data pipeline interfacing with the Materials Project API (`mp-api`) to harvest, filter, center-of-mass correct, and tensorize complex stable oxide datasets.
+![Pair-distance analysis](rdf_analysis.png)
 
----
+- Generated units have no atom pairs closer than about 1.5 Å, unlike random points.
+- The first peak of the pair-distance distribution lies near 1.9 Å, close to the Ti–O bond
+  length in titanate perovskites (about 1.95 Å in cubic SrTiO3).
 
-## 🔬 Project Overview
+These are qualitative checks on single generated structures, not a benchmark (see Limitations).
 
-The discovery of novel materials (e.g., for solid-state batteries or photovoltaics) is traditionally bottlenecked by the computational cost of Density Functional Theory (DFT). **CrystalDiff** bypasses this by using Generative AI to "dream" chemically valid, stable structures in milliseconds.
+## Limitations (and what I would do differently)
 
-Moving beyond simple property prediction, this project serves as a **Conditional Generative Foundation Model** trained on the Materials Project database to understand the chemical rules of Perovskite Oxides ($ABO_3$).
+- **Not periodic.** Structures are isolated 5-atom clusters in Cartesian space, with no unit cell
+  or periodic images. A real crystal needs a lattice and fractional coordinates on a torus, so
+  the pair distances here describe one unit, not long-range order.
+- **No property conditioning.** The model is conditioned on atom types and noise level only;
+  it does not take a target property such as the band gap.
+- **Simplified diffusion.** There is no noise schedule or stochastic reverse process; generation
+  is a deterministic sequence of partial steps towards the predicted clean structure, closer to
+  iterative denoising than to a full DDPM.
+- **No quantitative evaluation.** There is no held-out test set, match rate or baseline, and the
+  generated compositions (e.g. SrTiO3, BaTiO3) are likely in the training data, so
+  generalisation is not measured.
+- **Small-scale training.** One structure per training step; the time embedding is shared across
+  the batch, so batched training would need a fix.
+- The Ti–O "physically valid" badge in the app is a bond-length heuristic, not a stability check.
 
----
+## Usage
 
-## 🏗 Architecture & Mathematics
-
-The core model relies on a Time-and-Property-Conditioned Equivariant Graph Neural Network (EGNN).
-
-### 1. The Forward Process (Data $\to$ Noise)
-We progressively corrupt real crystal coordinate structures $x_0$ by adding Gaussian noise $\epsilon$ over $T$ timesteps:
-
-$$q(x_t | x_0) = \mathcal{N}(x_t; \sqrt{\bar{\alpha}_t} x_0, (1 - \bar{\alpha}_t) \mathbf{I})$$
-
-### 2. The Conditional Reverse Process (Noise $\to$ Data)
-The neural network learns to predict the noise $\epsilon_\theta$. Crucially, it is conditioned on both the time step embedding $t$ and a target physical property embedding $y$ (e.g., Band Gap):
-
-$$x_{t-1} \leftarrow \frac{1}{\sqrt{\alpha_t}} \left( x_t - \frac{1-\alpha_t}{\sqrt{1-\bar{\alpha}_t}} \epsilon_\theta(x_t, t, y) \right) + \sigma_t z$$
-
-### 3. E(n)-Equivariance (The Physics Layer)
-To respect physical symmetry (rotating a crystal does not change its internal energy or chemistry), the node positions are updated via covariant vector steps, scaled by invariant edge messages $m_{ij}$:
-
-$$x_i^{l+1} = x_i^l + \sum_{j \neq i} (x_i^l - x_j^l) \cdot \phi_{pos}(m_{ij})$$
-
----
-
-## 📊 Scientific Validation (The Physics Test)
-
-To prove the model learned actual chemistry and not just random point cloud distributions, we analyzed the **Radial Distribution Function (RDF)** of the generated crystals.
-
-![Radial Distribution Function Analysis](rdf_analysis.png)
-
-**Key Findings:**
-1. **Pauli Exclusion Principle (0.0 to 1.5 Å):** The probability density is strictly zero, proving the model learned that atoms cannot physically overlap (unlike the random noise baseline).
-2. **Covalent Bonding (~1.9 Å):** The first sharp peak aligns perfectly with standard Titanium-Oxygen bond lengths, demonstrating the model learned local chemical environments from scratch.
-3. **Lattice Formation:** Secondary peaks (> 2.5 Å) confirm the generation of long-range repeating crystalline order.
-
----
-
-## 🚀 Installation & Usage
-
-### Prerequisites
-* Python 3.8+
-* PyTorch
-* Materials Project API Key (`mp-api`)
-
-### 1. Clone & Install
 ```bash
-git clone [https://github.com/YOUR_USERNAME/CrystalDiff.git](https://github.com/adiManethia/CrystalDiff.git)
+git clone https://github.com/adiManethia/CrystalDiff.git
 cd CrystalDiff
 pip install -r requirements.txt
-```
-### 2. Fetch the Dataset 
-```bash
-python src/data_loader.py
+
+# Materials Project API key in a .env file:  MPI_API_KEY=...
+python src/data_loader.py   # download the dataset (a copy is included in data/)
+python train.py             # train (weights included as model_weights.pth)
+python generate.py          # generate SrTiO3, writes gen_step_*.xyz and gen_final.xyz
+python validate.py          # Ti-O distances of gen_final.xyz
+python visualize.py         # result_plot.png
+python analysis.py          # rdf_analysis.png
+streamlit run app.py        # the interactive demo
 ```
 
-### 3. Train the Model 
-Train the Equivariant Diffusion model.
-```bash
-python train.py
-```
-### 4. Run the Web Application
-```bash
-streamlit run app.py
-```
+## References
 
-## 📚 References & Inspiration
+1. V. G. Satorras, E. Hoogeboom, M. Welling. *E(n) Equivariant Graph Neural Networks.* ICML 2021.
+2. T. Xie et al. *Crystal Diffusion Variational Autoencoder for Periodic Material Generation.* ICLR 2022.
+3. A. Merchant et al. *Scaling deep learning for materials discovery.* Nature 2023.
 
-1. [**E(n) Equivariant Graph Neural Networks**](https://arxiv.org/abs/2102.09844) (Satorras, Hoogeboom, & Welling, ICML 2021)
-2. [**Crystal Diffusion Variational Autoencoder (CDVAE)**](https://arxiv.org/abs/2110.06197) (Xie et al., ICLR 2022)
-3. [**Scaling deep learning for materials discovery (GNoME)**](https://www.nature.com/articles/s41586-023-06734-y) (Merchant et al. / DeepMind, Nature 2023)
+## License
+
+MIT
